@@ -1,0 +1,5 @@
+/build/
+/benchmark/results/
+__pycache__/
+*.cgns
+*.csv

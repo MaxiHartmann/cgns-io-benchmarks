@@ -1,0 +1,10 @@
+# Relative paths are evaluated from this file's directory.
+exe = "../../build/cgns_io"
+work_dir = "../.."
+results_dir = "../results/serial-baseline"
+
+# Use "both", "adf", or "hdf5" when generating a mesh.
+backend = "both"
+size = 128
+trials = 5
+notes = "Serial ADF and HDF5 comparison with the same generated mesh."

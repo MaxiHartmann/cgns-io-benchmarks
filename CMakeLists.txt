@@ -4,6 +4,7 @@ project(fast_cgns LANGUAGES CXX)
 set(CGNS_INCLUDE_DIR "" CACHE PATH "Directory containing cgnslib.h")
 set(CGNS_LIBRARY "" CACHE FILEPATH "Absolute path to the CGNS shared library")
 set(HDF5_LIBRARY "" CACHE FILEPATH "Absolute path to the HDF5 shared library")
+set(OPENMPI_ROOT "" CACHE PATH "Optional Open MPI installation prefix")
 
 if(NOT IS_ABSOLUTE "${CGNS_INCLUDE_DIR}" OR NOT EXISTS "${CGNS_INCLUDE_DIR}/cgnslib.h")
     message(FATAL_ERROR "Set CGNS_INCLUDE_DIR to the absolute directory containing cgnslib.h")
@@ -33,4 +34,5 @@ build_type=$<CONFIG>
 cgns_include_dir=${CGNS_INCLUDE_DIR}
 cgns_library=${CGNS_LIBRARY}
 hdf5_library=${HDF5_LIBRARY}
+openmpi_root=${OPENMPI_ROOT}
 ")

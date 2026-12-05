@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import shutil
 import statistics
 import subprocess
 import sys
@@ -118,6 +119,7 @@ def run_benchmark(args, writer, save_mesh):
     backends = ("adf", "hdf5") if args.backend == "both" else (args.backend,)
     with tempfile.TemporaryDirectory(prefix="cgns-bench-", dir=args.work_dir) as work:
         filesystem = filesystem_info(Path(work))
+        retained = []
         for backend in backends:
             path = Path(work) / f"{backend}.cgns"
             rows = []
@@ -130,8 +132,19 @@ def run_benchmark(args, writer, save_mesh):
             mesh["vertex_extents"] = [args.size] * 3
             mesh["cells"] = (args.size - 1) ** 3
             mesh.setdefault("vertices", args.size ** 3)
+            if args.keep_meshes:
+                retained.append((path, mesh))
+            else:
+                save_mesh(mesh)
+                path.unlink()
+
+        for path, mesh in retained:
+            target = args.results_dir / path.name
+            pending = target.with_suffix(".partial.cgns")
+            shutil.move(path, pending)
+            pending.rename(target)
+            mesh["retained_file"] = path.name
             save_mesh(mesh)
-            path.unlink()
 
 
 def load_config(path):
@@ -148,6 +161,9 @@ def load_config(path):
         elif key in int_keys:
             if type(value) is not int:
                 raise ValueError(f"{path}: {key} must be an integer")
+        elif key == "keep_meshes":
+            if type(value) is not bool:
+                raise ValueError(f"{path}: {key} must be a boolean")
         else:
             raise ValueError(f"{path}: unknown setting {key!r}")
     for key in path_keys:
@@ -167,6 +183,8 @@ def main():
     parser.add_argument("--work-dir", type=Path, help="filesystem to test (default: current directory)")
     parser.add_argument("--input", type=Path, help="run read trials on an existing CGNS file")
     parser.add_argument("--notes", help="additional scenario details to save")
+    parser.add_argument("--keep-meshes", action=argparse.BooleanOptionalAction,
+                        help="keep the final generated CGNS file per backend in the results directory")
     overrides = vars(parser.parse_args())
     config_path = overrides.pop("config", None)
     if config_path is not None:
@@ -181,6 +199,7 @@ def main():
         "input": None,
         "notes": "",
         "results_dir": None,
+        "keep_meshes": False,
     }
     if config_path is not None:
         settings.update(load_config(config_path))
@@ -221,6 +240,7 @@ def main():
         "work_dir": str(args.work_dir) if args.input is None else None,
         "trials": args.trials,
         "notes": args.notes,
+        "keep_meshes": args.keep_meshes and args.input is None,
         "meshes": [],
     }
 

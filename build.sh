@@ -6,9 +6,24 @@ CGNS_INCLUDE_DIR="${CGNS_INCLUDE_DIR:-/usr/local/include}"
 CGNS_LIBRARY="${CGNS_LIBRARY:-/usr/local/lib/libcgns.so}"
 HDF5_LIBRARY="${HDF5_LIBRARY:-/usr/lib/x86_64-linux-gnu/hdf5/serial/libhdf5.so}"
 CXX_COMPILER="${CXX_COMPILER:-/usr/bin/g++}"
+OPENMPI_ROOT="${OPENMPI_ROOT:-}"
 
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 build_dir="${BUILD_DIR:-$project_dir/build}"
+
+if [[ -n "$OPENMPI_ROOT" ]]; then
+    if [[ "$OPENMPI_ROOT" != /* || ! -x "$OPENMPI_ROOT/bin/mpicxx" ]]; then
+        printf 'OPENMPI_ROOT must be an absolute prefix containing bin/mpicxx: %s\n' "$OPENMPI_ROOT" >&2
+        exit 1
+    fi
+    export PATH="$OPENMPI_ROOT/bin:$PATH"
+    export CMAKE_PREFIX_PATH="$OPENMPI_ROOT${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+    for lib_dir in "$OPENMPI_ROOT/lib64" "$OPENMPI_ROOT/lib"; do
+        if [[ -d "$lib_dir" ]]; then
+            export LD_LIBRARY_PATH="$lib_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        fi
+    done
+fi
 
 if [[ "$CXX_COMPILER" != /* || ! -f "$CXX_COMPILER" || ! -x "$CXX_COMPILER" ]]; then
     printf 'Expected an absolute path to the C++ compiler: %s\n' "$CXX_COMPILER" >&2
@@ -46,7 +61,8 @@ cmake -S "$project_dir" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_COMPILER:FILEPATH="$CXX_COMPILER" \
     -DCGNS_INCLUDE_DIR:PATH="$CGNS_INCLUDE_DIR" \
     -DCGNS_LIBRARY:FILEPATH="$CGNS_LIBRARY" \
-    -DHDF5_LIBRARY:FILEPATH="$HDF5_LIBRARY"
+    -DHDF5_LIBRARY:FILEPATH="$HDF5_LIBRARY" \
+    -DOPENMPI_ROOT:PATH="$OPENMPI_ROOT"
 cmake --build "$build_dir"
 
 # Confirm the runtime loader actually selected both configured files.

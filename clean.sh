@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-rm -rf build
+project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+rm -rf -- "$project_dir/build"

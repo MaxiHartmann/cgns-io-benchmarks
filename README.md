@@ -1,6 +1,6 @@
 # CGNS I/O benchmarks
 
-Compare serial ADF and HDF5 coordinate I/O. Requires Linux, a C++17 compiler,
+Benchmark CGNS coordinate I/O. Requires Linux, a C++17 compiler,
 CMake 3.18+, compatible CGNS and HDF5 development libraries, and Python 3.11+.
 Plotting requires Matplotlib 3.6+.
 
@@ -20,9 +20,34 @@ separate directory for each build and select it with `--exe` or the TOML `exe` k
 
 Set `OPENMPI_ROOT=/path/to/openmpi` to expose a custom Open MPI installation
 to the build. Use the same library environment when running the executable.
-The benchmark uses serial CGNS calls. Shared-file parallel I/O would require
-the MPI-enabled CGNS and HDF5 libraries and the CGNS `cgp_*` API. OpenMP is
-provided by the compiler and is not used by this benchmark.
+`./build.sh` lists each built executable. It enables the MPI target when the selected
+CGNS and HDF5 libraries provide parallel I/O. Use `BENCHMARK_MPI=ON` to require
+MPI or `OFF` for a serial-library build. The serial target is `cgns_io`. With OpenMP available, the build also produces
+`cgns_io_omp`. Threads fill independent Z planes in memory, then one thread
+writes the cube. Compare `end_to_end_s` for preparation plus I/O and process
+startup. The `wall_s` column measures the I/O operation alone.
+
+```sh
+OMP_NUM_THREADS=4 python3 benchmark/run.py --exe build/cgns_io_omp \
+    --backend hdf5 --results-dir benchmark/results/omp4
+```
+
+Build HDF5 with parallel I/O enabled using your Open MPI installation. Build
+CGNS with parallel support against that HDF5 and the same MPI installation.
+Point the benchmark at the installed prefixes (example paths below). The
+script searches `lib` and `lib64`. Explicit library paths take precedence.
+The runner uses the MPI launcher recorded at build time.
+
+```sh
+OPENMPI_ROOT=/opt/openmpi HDF5_ROOT=/opt/hdf5-mpi CGNS_ROOT=/opt/cgns-mpi \
+    BUILD_DIR="$PWD/build/parallel" BENCHMARK_MPI=ON ./build.sh
+python3 benchmark/run.py --exe build/parallel/cgns_io_mpi --mpi-ranks 2 \
+    --backend hdf5 --size 128 --results-dir benchmark/results/mpi2
+```
+
+Each MPI rank is a separate process. Ranks collectively read or write disjoint
+Z slabs of one HDF5 cube. The runner reports the maximum rank wall time and
+summed CPU time. MPI reads support the generated cube layout.
 
 ## Scenarios and results
 
@@ -34,7 +59,7 @@ CGNS file. TOML paths are relative to the scenario. Command-line overrides
 are relative to the current directory. Each run needs a new results directory.
 
 The runner records the data filesystem's type, mount point, and source in
-both result files. For comparisons, hold the mesh and mount fixed. A future
+both result files. For comparisons, hold the mesh and mount fixed. A
 multi-node MPI run requires every rank to access the same file on shared
 storage. A single-node MPI run can use a local filesystem.
 

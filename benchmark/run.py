@@ -7,12 +7,14 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import os
 import platform
 import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
@@ -45,10 +47,14 @@ def filesystem_info(path):
     return info
 
 
-def run_trial(executable, operation, path, *arguments):
-    output = subprocess.check_output(
-        [str(executable), operation, *map(str, arguments), str(path)], text=True
-    )
+def run_trial(args, operation, path, *arguments):
+    if args.mpi_ranks:
+        command = [args.mpi_launcher, "-n", str(args.mpi_ranks), str(args.exe), operation, str(args.size)]
+    else:
+        command = [str(args.exe), operation, *map(str, arguments)]
+    start = time.perf_counter()
+    output = subprocess.check_output([*command, str(path)], text=True)
+    total = time.perf_counter() - start
     backend, payload, wall, user, system = output.strip().split(",")
     wall, user, system = map(float, (wall, user, system))
     mib = int(payload) / 2**20
@@ -58,6 +64,7 @@ def run_trial(executable, operation, path, *arguments):
         "payload_bytes": int(payload),
         "file_bytes": path.stat().st_size,
         "wall_s": wall,
+        "end_to_end_s": total,
         "user_s": user,
         "sys_s": system,
         "cpu_pct": 100 * (user + system) / wall,
@@ -107,8 +114,8 @@ def run_benchmark(args, writer, save_mesh):
     executable = args.exe
 
     def read_trials(path, filesystem):
-        run_trial(executable, "read", path)  # Warm up the filesystem cache.
-        rows = [run_trial(executable, "read", path) for _ in range(args.trials)]
+        run_trial(args, "read", path)  # Warm up the filesystem cache.
+        rows = [run_trial(args, "read", path) for _ in range(args.trials)]
         report(writer, rows, filesystem)
         return describe_mesh(executable, path, rows[-1], filesystem)
 
@@ -124,7 +131,7 @@ def run_benchmark(args, writer, save_mesh):
             path = Path(work) / f"{backend}.cgns"
             rows = []
             for trial in range(args.trials):
-                rows.append(run_trial(executable, "write", path, backend, args.size))
+                rows.append(run_trial(args, "write", path, backend, args.size))
                 if trial + 1 < args.trials:
                     path.unlink()
             report(writer, rows, filesystem)
@@ -153,7 +160,7 @@ def load_config(path):
 
     path_keys = ("exe", "results_dir", "work_dir", "input")
     text_keys = (*path_keys, "backend", "notes")
-    int_keys = ("size", "trials")
+    int_keys = ("size", "trials", "mpi_ranks")
     for key, value in config.items():
         if key in text_keys:
             if not isinstance(value, str) or (key in path_keys and not value.strip()):
@@ -185,6 +192,7 @@ def main():
     parser.add_argument("--notes", help="additional scenario details to save")
     parser.add_argument("--keep-meshes", action=argparse.BooleanOptionalAction,
                         help="keep the final generated CGNS file per backend in the results directory")
+    parser.add_argument("--mpi-ranks", type=positive, help="launch the MPI cube executable with this many ranks")
     overrides = vars(parser.parse_args())
     config_path = overrides.pop("config", None)
     if config_path is not None:
@@ -200,11 +208,15 @@ def main():
         "notes": "",
         "results_dir": None,
         "keep_meshes": False,
+        "mpi_ranks": None,
     }
     if config_path is not None:
         settings.update(load_config(config_path))
     settings.update(overrides)
     args = argparse.Namespace(**settings)
+    if args.mpi_ranks is not None:
+        if not 1 <= args.mpi_ranks <= args.size or args.input or args.backend != "hdf5":
+            parser.error("MPI requires generated cubes, --backend hdf5, and 1 to size ranks")
     if args.results_dir is None:
         parser.error("set results_dir in the config or pass --results-dir")
     if args.backend not in ("both", "adf", "hdf5"):
@@ -221,6 +233,8 @@ def main():
 
     build_info = args.exe.with_name("cgns_io-build.txt")
     build = build_info.read_text() if build_info.is_file() else None
+    build_settings = dict(line.split("=", 1) for line in (build or "").splitlines() if "=" in line)
+    args.mpi_launcher = build_settings.get("mpi_launcher") or "mpiexec"
     metadata = {
         "started_utc": datetime.now(timezone.utc).isoformat(),
         "host": platform.node(),
@@ -229,10 +243,11 @@ def main():
         "executable": str(args.exe),
         "executable_sha256": hashlib.sha256(args.exe.read_bytes()).hexdigest(),
         "build": build,
-        "build_settings": dict(line.split("=", 1) for line in (build or "").splitlines()
-                               if "=" in line),
+        "build_settings": build_settings,
         "runtime_libraries": subprocess.check_output(["ldd", str(args.exe)], text=True),
-        "io_mode": "serial",
+        "io_mode": "mpi" if args.mpi_ranks else "serial",
+        "mpi_ranks": args.mpi_ranks,
+        "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
         "config": str(config_path) if config_path else None,
         "input": str(args.input) if args.input else None,
         "backend": args.backend if args.input is None else None,
@@ -258,7 +273,7 @@ def main():
     with pending.open("w", newline="") as output:
         writer = csv.DictWriter(output, fieldnames=[
             "trial", "backend", "operation", "payload_bytes", "file_bytes",
-            "wall_s", "user_s", "sys_s", "cpu_pct", "payload_mib_s",
+            "wall_s", "end_to_end_s", "user_s", "sys_s", "cpu_pct", "payload_mib_s",
             "fs_type", "fs_mount", "fs_source",
         ])
         writer.writeheader()

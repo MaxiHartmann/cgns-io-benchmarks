@@ -11,6 +11,7 @@ import sys
 
 METRICS = {
     "payload_mib_s": "Payload throughput (MiB/s)",
+    "end_to_end_s": "End-to-end time (s)",
     "wall_s": "Elapsed time (s)",
     "cpu_s": "Total CPU time (s)",
     "cpu_pct": "CPU utilization (%)",

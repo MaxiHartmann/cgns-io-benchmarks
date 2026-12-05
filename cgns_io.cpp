@@ -1,5 +1,5 @@
-#include CGNS_HEADER
-#include CGIO_HEADER
+#include "cube.hpp"
+void inspect_grid(const char* path);
 
 #include <array>
 #include <chrono>
@@ -19,22 +19,6 @@ struct Sample {
     std::uint64_t values = 0;
     int file_type = 0;
 };
-
-void check(int status) {
-    if (status != CG_OK)
-        throw std::runtime_error(cg_get_error());
-}
-
-std::size_t vertex_count(const cgsize_t* extents, int dimensions) {
-    std::size_t count = 1;
-    for (int d = 0; d < dimensions; ++d) {
-        if (extents[d] <= 0 ||
-            static_cast<std::uintmax_t>(extents[d]) > std::vector<double>().max_size() / count)
-            throw std::runtime_error("Invalid or oversized coordinate array");
-        count *= static_cast<std::size_t>(extents[d]);
-    }
-    return count;
-}
 
 Sample read_grid(const char* path) {
     int file, bases;
@@ -90,44 +74,6 @@ Sample write_grid(const char* path, int type, cgsize_t n,
     return {3 * static_cast<std::uint64_t>(coords[0].size()), type};
 }
 
-void inspect_grid(const char* path) {
-    int file, cgio, bases;
-    float file_version;
-    char backend_version[CGIO_MAX_VERSION_LENGTH + 1] = {};
-    check(cg_open(path, CG_MODE_READ, &file));
-    check(cg_version(file, &file_version));
-    check(cg_get_cgio(file, &cgio));
-    if (cgio_library_version(cgio, backend_version) != 0)
-        backend_version[0] = '\0';
-    check(cg_nbases(file, &bases));
-    std::uint64_t zone_count = 0, vertices = 0, coordinate_arrays = 0;
-    for (int b = 1; b <= bases; ++b) {
-        char name[33];
-        int cell_dim, physical_dim, zones;
-        check(cg_base_read(file, b, name, &cell_dim, &physical_dim));
-        check(cg_nzones(file, b, &zones));
-        zone_count += zones;
-        for (int z = 1; z <= zones; ++z) {
-            CGNS_ENUMT(ZoneType_t) type;
-            cgsize_t size[9] = {};
-            int coordinates;
-            check(cg_zone_type(file, b, z, &type));
-            check(cg_zone_read(file, b, z, name, size));
-            check(cg_ncoords(file, b, z, &coordinates));
-            vertices += vertex_count(size, type == CGNS_ENUMV(Structured) ? cell_dim : 1);
-            coordinate_arrays += coordinates;
-        }
-    }
-    check(cg_close(file));
-    std::cout << "cgns_header_version=" << CGNS_VERSION << '\n'
-              << "cgns_file_version=" << file_version << '\n'
-              << "backend_library_version=" << backend_version << '\n'
-              << "bases=" << bases << '\n'
-              << "zones=" << zone_count << '\n'
-              << "vertices=" << vertices << '\n'
-              << "coordinate_arrays=" << coordinate_arrays << '\n';
-}
-
 double seconds(timeval time) {
     return time.tv_sec + time.tv_usec / 1e6;
 }
@@ -161,27 +107,11 @@ int main(int argc, char** argv) {
             const std::string backend = argv[2];
             if (backend != "adf" && backend != "hdf5")
                 throw std::runtime_error("Backend must be adf or hdf5");
-            const std::string input = argv[3];
-            std::size_t parsed;
-            const auto edge = std::stoll(input, &parsed);
-            if (parsed != input.size() || edge < 2 || edge > std::numeric_limits<cgsize_t>::max())
-                throw std::runtime_error("Grid edge must be a representable integer of at least 2");
+            const auto n = parse_edge(argv[3]);
             if (std::filesystem::exists(std::filesystem::symlink_status(argv[4])))
                 throw std::runtime_error("Output already exists");
 
-            const auto n = static_cast<cgsize_t>(edge);
-            const cgsize_t extents[] = {n, n, n};
-            const auto count = vertex_count(extents, 3);
-            const auto width = static_cast<std::size_t>(n);
-            std::array<std::vector<double>, 3> coords;
-            for (auto& axis : coords)
-                axis.resize(count);
-            // CGNS structured coordinates use the first index as the fastest varying.
-            for (std::size_t i = 0; i < count; ++i) {
-                coords[0][i] = i % width;
-                coords[1][i] = (i / width) % width;
-                coords[2][i] = (i / width) / width;
-            }
+            auto coords = cube_coordinates(n, 0, n);
             const int type = backend == "adf" ? CG_FILE_ADF : CG_FILE_HDF5;
             measure([&] { return write_grid(argv[4], type, n, coords); });
         } else {
